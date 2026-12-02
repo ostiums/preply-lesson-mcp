@@ -64,7 +64,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             <p id="extra" hidden>Use the present perfect for this sentence.</p>
             <a href="/file/recording.zip" download>Download</a>{transcript}</main>'''
             if slug == "first":
-                html = html.replace("<main>", '<section><div role="tablist"><button role="tab">Recap</button></div>').replace("</main>", "</section>")
+                html = html.replace("<main>", '<section><p data-preply-ds-component="Text"><span>Dec 1, 2025</span>, <span>18:00 – 18:50</span></p><div role="tablist"><button role="tab">Recap</button></div>').replace("</main>", "</section>")
                 audio_link = """<a onclick="document.getElementById('audio-file').click()">download</a>
                 <a hidden id="audio-file" href="/file/recording.zip" download></a>"""
                 html = html.replace('<a href="/file/recording.zip" download>Download</a>', audio_link)
@@ -153,7 +153,8 @@ async def test_stdio_exports_against_real_browser(tmp_path):
                 audio = await call(session, "download_audio", {"lesson_url": lesson})
                 manifest = assert_artifacts(audio)
                 assert audio["lesson_title"] == "Sample English lesson"
-                assert Path(audio["manifest_path"]).parent.parent.name == "Sample English lesson [first]"
+                assert audio["lesson_date"] == manifest["lesson_date"] == "2025-12-01"
+                assert Path(audio["manifest_path"]).parent.parent.name == "2025-12-01 - Sample English lesson [first]"
                 assert Path(audio["manifest_path"]).parent.name.startswith("Audio - ")
                 assert manifest["audio_members"] == ["part_0.webm", "part_1.webm"]
                 with zipfile.ZipFile(audio["files"][0]["path"]) as archive:
@@ -254,3 +255,22 @@ def test_login_rejects_regular_profile_before_launch(tmp_path, monkeypatch):
     with pytest.raises(PreplyError, match="dedicated"):
         login(Config(normal, tmp_path / "exports"))
     assert not normal.exists()
+
+
+async def test_lesson_date_uses_visible_metadata_and_browser_day(tmp_path):
+    from preply_mcp.browser import browser_page, lesson_date
+    async with browser_page(Config(tmp_path / "profile", tmp_path / "cache")) as page:
+        await page.evaluate("() => { window.Date = class extends Date { constructor() { super('2027-01-02T12:00:00'); } }; }")
+        for markup, expected in [
+            ('<span>Dec 1</span>, <span>18:00 – 18:50</span>', "2026-12-01"),
+            ('Nov 25, 2025, 19:00 – 19:50', "2025-11-25"),
+            ('Jan 2, 08:00 – 08:50', "2027-01-02"),
+            ('Feb 29, 18:00 – 18:50', "2024-02-29"),
+            ('Feb 30, 18:00 – 18:50', None),
+            ('Dec 1, 25:00 – 25:50', None),
+            ('2026-12-01', None),
+            ('Dec 1, 18:00 – 18:50</p><p data-preply-ds-component="Text">Nov 25, 18:00 – 18:50', None),
+            ('<span hidden>Dec 1, 18:00 – 18:50</span>', None),
+        ]:
+            await page.set_content('<main><p data-preply-ds-component="Text">' + markup + '</p><p>Dec 2, 18:00 – 18:50</p></main>')
+            assert await lesson_date(page.locator("main")) == expected

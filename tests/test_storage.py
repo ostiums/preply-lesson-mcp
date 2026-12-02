@@ -14,8 +14,8 @@ from preply_mcp.storage import ArtifactBatch, lesson_id, saved_audio
 URL = "https://preply.com/edu/lesson-insights/123"
 
 
-def export(cache, title="English conversation", kind="audio", url=URL):
-    with ArtifactBatch(cache, url, kind, title) as batch:
+def export(cache, title="English conversation", kind="audio", url=URL, lesson_date=None):
+    with ArtifactBatch(cache, url, kind, title, lesson_date) as batch:
         (batch.staging / "recording.zip").write_bytes(b"original recording")
         return batch.commit("fixture")
 
@@ -105,12 +105,14 @@ def test_legacy_audio_is_reusable_with_or_without_title(tmp_path):
     assert saved_audio(tmp_path, URL)["manifest_path"] == str(legacy / "manifest.json")
     manifest = json.loads((legacy / "manifest.json").read_text())
     del manifest["lesson_title"]
+    del manifest["lesson_date"]
     (legacy / "manifest.json").write_text(json.dumps(manifest))
     assert saved_audio(tmp_path, URL)["lesson_title"] == "Lesson"
+    assert saved_audio(tmp_path, URL)["lesson_date"] is None
 
 
 async def test_whisper_reuses_verified_audio_and_title(tmp_path, monkeypatch):
-    audio = export(tmp_path / "exports")
+    audio = export(tmp_path / "exports", lesson_date="2026-12-01")
     model = tmp_path / "model.bin"
     model.write_bytes(b"model")
     monkeypatch.setenv("PREPLY_WHISPER_MODEL", str(model))
@@ -119,6 +121,19 @@ async def test_whisper_reuses_verified_audio_and_title(tmp_path, monkeypatch):
     service.download_audio = AsyncMock(side_effect=AssertionError("Unexpected repeat download"))
     result = await service.transcribe_audio(URL)
     assert result["lesson_title"] == audio["lesson_title"]
+    assert result["lesson_date"] == result["provenance"]["lesson_date"] == "2026-12-01"
     assert result["provenance"]["audio_manifest_path"] == audio["manifest_path"]
     assert Path(result["manifest_path"]).parent.name.startswith("Whisper transcript - ")
     assert Path(result["manifest_path"]).parent.parent == Path(audio["manifest_path"]).parent.parent
+
+
+@pytest.mark.parametrize("value,expected", [("2026-12-01", "2026-12-01"), (None, None),
+    ("2026-02-30", None), ("20261201", None), ("../../outside", None), (123, None)])
+def test_lesson_date_prefix_validation_and_existing_folder_stability(tmp_path, value, expected):
+    first = export(tmp_path, lesson_date=value)
+    prefix = expected + " - " if expected else ""
+    assert Path(first["manifest_path"]).parent.parent.name == prefix + "English conversation [123]"
+    assert first["lesson_date"] == first["provenance"]["lesson_date"] == expected
+    assert saved_audio(tmp_path, URL)["lesson_date"] == expected
+    second = export(tmp_path, lesson_date="2026-11-25")
+    assert Path(second["manifest_path"]).parent.parent == Path(first["manifest_path"]).parent.parent

@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import date
 import fcntl
 import os
 import re
@@ -98,6 +99,33 @@ async def lesson_title(page, scope) -> str:
         if await heading.is_visible() and text and not generic.fullmatch(text):
             return text
     return "Lesson"
+
+
+async def lesson_date(scope) -> str | None:
+    metadata = await scope.evaluate("""root => {
+      const d = new Date();
+      return {today: [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-'),
+        lines: [...root.querySelectorAll('p[data-preply-ds-component="Text"]')]
+          .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
+          .map(el => el.innerText)};
+    }""")
+    today = date.fromisoformat(metadata["today"])
+    dates = set()
+    for text in metadata["lines"]:
+        match = re.fullmatch(r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}),? (?:([0-9]{4}),? )?([0-9]{1,2}):([0-9]{2}) [–-] ([0-9]{1,2}):([0-9]{2})", " ".join(text.split()))
+        if not match or any(int(match[group]) > maximum for group, maximum in [(4, 23), (5, 59), (6, 23), (7, 59)]):
+            continue
+        month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split().index(match[1]) + 1
+        years = [int(match[3])] if match[3] else range(today.year, today.year - 5, -1)
+        for year in years:
+            try:
+                candidate = date(year, month, int(match[2]))
+            except ValueError:
+                continue
+            if candidate <= today:
+                dates.add(candidate.isoformat())
+                break
+    return dates.pop() if len(dates) == 1 else None
 
 
 async def wait_for_lesson_list(page, timeout_ms: int) -> str:

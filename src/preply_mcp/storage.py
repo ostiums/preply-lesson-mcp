@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -63,10 +63,20 @@ def lesson_id(lesson_url: str) -> str:
     return clean
 
 
+def valid_lesson_date(value: object) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            pass
+    return None
+
+
 def export_result(manifest_path: Path, manifest: dict) -> dict:
     url = manifest["lesson_url"]
     return {"status": "ok", "kind": manifest["kind"], "lesson_url": url,
             "lesson_title": manifest.get("lesson_title") or "Lesson", "lesson_id": lesson_id(url),
+            "lesson_date": valid_lesson_date(manifest.get("lesson_date")),
             "manifest_path": str(manifest_path), "provenance": manifest,
             "files": [{**entry, "path": str(manifest_path.parent / entry["name"])} for entry in manifest["files"]]}
 
@@ -117,13 +127,15 @@ def saved_audio(cache: Path, lesson_url: str) -> dict | None:
 
 
 class ArtifactBatch:
-    def __init__(self, cache: Path, lesson_url: str, kind: str, lesson_title: str = "Lesson"):
+    def __init__(self, cache: Path, lesson_url: str, kind: str, lesson_title: str = "Lesson",
+                 lesson_date: str | None = None):
         cache = cache.absolute()
         private_directory(cache)
         self.cache = cache
         self.lesson_url = lesson_url
         self.kind = kind
         self.lesson_title = lesson_title.strip() or "Lesson"
+        self.lesson_date = valid_lesson_date(lesson_date)
         self.lesson_id = lesson_id(lesson_url)
         if kind not in EXPORT_LABELS:
             raise PreplyError("Unknown export kind.")
@@ -150,7 +162,7 @@ class ArtifactBatch:
             "schema_version": 1, "lesson_url": self.lesson_url, "kind": self.kind,
             "captured_at": captured.isoformat(), "method": method,
             "original_filename": original_filename, "files": files, **(details or {}),
-            "lesson_title": self.lesson_title, "lesson_id": self.lesson_id,
+            "lesson_title": self.lesson_title, "lesson_id": self.lesson_id, "lesson_date": self.lesson_date,
         }
         manifest_path = self.staging / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
@@ -166,7 +178,8 @@ class ArtifactBatch:
             matches = sorted(path for path in self.cache.iterdir() if path.name.endswith(suffix))
             if len(matches) > 1:
                 raise PreplyError("Several export folders match this lesson ID. Keep one lesson folder before exporting again.")
-            lesson = matches[0] if matches else self.cache / (safe_component(self.lesson_title, 120, "Lesson") + suffix)
+            prefix = self.lesson_date + " - " if self.lesson_date else ""
+            lesson = matches[0] if matches else self.cache / (prefix + safe_component(self.lesson_title, 120, "Lesson") + suffix)
             private_directory(lesson)
             lesson_fd = os.open(lesson, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:

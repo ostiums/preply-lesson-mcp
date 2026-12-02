@@ -55,11 +55,11 @@ On macOS, the Chrome profile defaults to `~/Library/Application Support/Preply M
 
 Each export returns file paths, sizes, and SHA-256 checksums. Its directory contains a `manifest.json` with the lesson URL, capture time in UTC, export method, and source. The manifest excludes cookies and signed download URLs.
 
-Exports are grouped by lesson, using the title visible in Preply and the lesson ID:
+Exports are grouped by lesson, using the lesson date and title visible in Preply and the lesson ID:
 
 ```text
 exports/
-  English conversation [123456]/
+  2026-12-01 - English conversation [123456]/
     Audio - 2026-12-02 10-11-12 UTC/
       recording.zip
       manifest.json
@@ -75,7 +75,9 @@ exports/
       manifest.json
 ```
 
-Titles and IDs are sanitized and bounded for safe folder names. When no title is available, the title is `Lesson`. An existing folder for the lesson ID is reused if Preply changes its title. Every export keeps its own version; captures in the same second gain `(2)`, `(3)`, and later suffixes. Downloaded audio and transcript files retain the downloaded extension. Results and manifests include `lesson_title` and `lesson_id`.
+The date prefix comes from the visible lesson metadata, never the export day. English month/day headers without a year resolve to the most recent past occurrence relative to the browser’s local day, including the previous year around New Year. This assumes a yearless header refers to the latest occurrence of that month/day; an explicit year is preserved. Missing, invalid, future or ambiguous metadata leaves the prefix absent. `lesson_date` is an ISO date or `null` in results and new manifests; older manifests may lack it.
+
+Titles and IDs are sanitized and bounded for safe folder names. When no title is available, the title is `Lesson`. An existing folder for the lesson ID is reused if Preply changes its title. Every export keeps its own version; captures in the same second gain `(2)`, `(3)`, and later suffixes. Downloaded audio and transcript files retain the downloaded extension. Results and manifests include `lesson_title`, `lesson_id` and `lesson_date`.
 
 `download_audio` always makes a fresh download. `transcribe_audio` first looks for a saved recording for the same lesson, checking its byte count and SHA-256 before reuse. Existing flat export directories are left in place and their returned paths remain valid. Verified legacy recordings are reusable. For an older manifest without a title, the folder name falls back to `Lesson` and the lesson ID. No automatic migration or deletion runs.
 
