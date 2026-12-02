@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hashlib
 import json
+import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -14,10 +16,11 @@ from preply_mcp.storage import ArtifactBatch, lesson_id, saved_audio
 URL = "https://preply.com/edu/lesson-insights/123"
 
 
-def export(cache, title="English conversation", kind="audio", url=URL, lesson_date=None):
+def export(cache, title="English conversation", kind="audio", url=URL, lesson_date=None,
+           content=b"original recording", details=None):
     with ArtifactBatch(cache, url, kind, title, lesson_date) as batch:
-        (batch.staging / "recording.zip").write_bytes(b"original recording")
-        return batch.commit("fixture")
+        (batch.staging / "recording.zip").write_bytes(content)
+        return batch.commit("fixture", details=details)
 
 
 def test_versions_titles_and_collision_suffixes(tmp_path, monkeypatch):
@@ -27,25 +30,28 @@ def test_versions_titles_and_collision_suffixes(tmp_path, monkeypatch):
             return cls(2026, 12, 2, 10, 11, 12, tzinfo=timezone.utc)
     monkeypatch.setattr("preply_mcp.storage.datetime", FrozenTime)
     first = export(tmp_path)
-    second = export(tmp_path, "New lesson title")
+    second = export(tmp_path, "New lesson title", content=b"updated recording")
     a, b = Path(first["manifest_path"]), Path(second["manifest_path"])
     assert a.parent.parent == b.parent.parent == tmp_path / "English conversation [123]"
     assert a.parent.name == "Audio - 2026-12-02 10-11-12 UTC"
     assert b.parent.name == "Audio - 2026-12-02 10-11-12 UTC (2)"
     assert a.read_bytes() != b.read_bytes()
     assert second["lesson_title"] == "New lesson title"
+    reverted = export(tmp_path)
+    assert Path(reverted["manifest_path"]).parent.name.endswith(" (3)")
+    assert export(tmp_path) == reverted
     for kind, label in [("insights", "Lesson Insights"), ("transcript", "Preply transcript"),
                         ("local-transcript", "Whisper transcript")]:
         result = export(tmp_path, kind=kind)
         assert Path(result["manifest_path"]).parent.name == label + " - 2026-12-02 10-11-12 UTC"
 
 
-def test_concurrent_publication_keeps_one_lesson_and_every_version(tmp_path):
+def test_concurrent_identical_publication_reuses_one_version(tmp_path):
     cache = tmp_path / "new" / "cache"
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda number: export(cache, f"Title {number}"), range(16)))
     manifests = [Path(result["manifest_path"]) for result in results]
-    assert len(set(manifests)) == 16
+    assert len(set(manifests)) == 1
     assert len({path.parent.parent for path in manifests}) == 1
     for result in results:
         assert Path(result["files"][0]["path"]).read_bytes() == b"original recording"
@@ -82,7 +88,7 @@ def test_symlink_lesson_folder_and_staged_file_are_rejected(tmp_path):
 
 def test_audio_reuse_verifies_hash_and_ignores_pending_and_symlinks(tmp_path):
     older = export(tmp_path)
-    latest = export(tmp_path)
+    latest = export(tmp_path, content=b"updated recording")
     assert saved_audio(tmp_path, URL)["manifest_path"] == latest["manifest_path"]
     Path(latest["files"][0]["path"]).write_bytes(b"tampered recording")
     assert saved_audio(tmp_path, URL)["manifest_path"] == older["manifest_path"]
@@ -137,3 +143,92 @@ def test_lesson_date_prefix_validation_and_existing_folder_stability(tmp_path, v
     assert saved_audio(tmp_path, URL)["lesson_date"] == expected
     second = export(tmp_path, lesson_date="2026-11-25")
     assert Path(second["manifest_path"]).parent.parent == Path(first["manifest_path"]).parent.parent
+
+
+def test_reuse_ignores_capture_and_presentation_metadata(tmp_path):
+    first = export(tmp_path, lesson_date="2026-12-01")
+    second = export(tmp_path, title="Updated title", lesson_date="2026-12-02")
+    assert second == first
+    assert len(list(tmp_path.glob("*/*/manifest.json"))) == 1
+    assert not list(tmp_path.glob(".pending-*"))
+
+
+def test_changed_content_then_reverted_content_creates_a_new_current_version(tmp_path):
+    first = export(tmp_path)
+    different = export(tmp_path, content=b"different recording")
+    replacement = export(tmp_path)
+    assert replacement["manifest_path"] not in {first["manifest_path"], different["manifest_path"]}
+    assert export(tmp_path) == replacement
+
+
+@pytest.mark.parametrize("field", ["source", "model_filename", "audio_manifest_path", "method_detail"])
+def test_material_provenance_preserves_versions(tmp_path, field):
+    first = export(tmp_path, details={field: "original"})
+    second = export(tmp_path, details={field: "changed"})
+    assert second["manifest_path"] != first["manifest_path"]
+    reverted = export(tmp_path, details={field: "original"})
+    assert reverted["manifest_path"] not in {first["manifest_path"], second["manifest_path"]}
+    assert export(tmp_path, details={field: "original"}) == reverted
+
+
+def test_reuse_checks_every_artifact(tmp_path):
+    def insights(text):
+        with ArtifactBatch(tmp_path, URL, "insights") as batch:
+            (batch.staging / "insights.txt").write_text("same text")
+            (batch.staging / "insights.html").write_text(text)
+            return batch.commit("fixture")
+    first = insights("original html")
+    assert insights("original html") == first
+    assert insights("changed html")["manifest_path"] != first["manifest_path"]
+    Path(first["files"][1]["path"]).write_text("tampered text")
+    assert insights("original html")["manifest_path"] != first["manifest_path"]
+
+
+def recording_zip(path, *, year=2025, content=b"audio samples", name="recording.mp3", compression=zipfile.ZIP_STORED):
+    with zipfile.ZipFile(path, "w", compression=compression) as archive:
+        info = zipfile.ZipInfo(name, date_time=(year, 1, 1, 0, 0, 0))
+        info.compress_type = compression
+        archive.writestr(info, content)
+        archive.comment = str(year).encode()
+    return path.read_bytes()
+
+
+def test_audio_zip_reuse_compares_content_and_returns_preserved_hash(tmp_path):
+    first_bytes = recording_zip(tmp_path / "first.zip")
+    second_bytes = recording_zip(tmp_path / "second.zip", year=2026, compression=zipfile.ZIP_DEFLATED)
+    assert first_bytes != second_bytes
+    first = export(tmp_path / "exports", content=first_bytes)
+    second = export(tmp_path / "exports", content=second_bytes)
+    assert second == first
+    preserved = Path(second["files"][0]["path"]).read_bytes()
+    assert preserved == first_bytes
+    assert second["files"][0]["sha256"] == hashlib.sha256(preserved).hexdigest()
+    assert not list((tmp_path / "exports").glob(".pending-*"))
+
+
+@pytest.mark.parametrize("change", [{"content": b"changed samples"}, {"name": "different.mp3"}])
+def test_changed_audio_zip_members_preserve_versions(tmp_path, change):
+    first = export(tmp_path / "exports", content=recording_zip(tmp_path / "first.zip"))
+    second = export(tmp_path / "exports", content=recording_zip(tmp_path / "second.zip", **change))
+    assert first["manifest_path"] != second["manifest_path"]
+
+
+@pytest.mark.parametrize("limit", ["ZIP_COMPARE_MAX_BYTES", "ZIP_COMPARE_MAX_MEMBERS"])
+def test_zip_comparison_limits_preserve_distinct_downloads(tmp_path, monkeypatch, limit):
+    monkeypatch.setattr("preply_mcp.storage." + limit, 0)
+    first = export(tmp_path / "exports", content=recording_zip(tmp_path / "first.zip"))
+    second = export(tmp_path / "exports", content=recording_zip(tmp_path / "second.zip", year=2026))
+    assert first["manifest_path"] != second["manifest_path"]
+
+
+def test_unsupported_zip_compression_preserves_distinct_downloads(tmp_path):
+    first = export(tmp_path / "exports", content=recording_zip(tmp_path / "first.zip", compression=zipfile.ZIP_BZIP2))
+    second = export(tmp_path / "exports", content=recording_zip(tmp_path / "second.zip", year=2026, compression=zipfile.ZIP_BZIP2))
+    assert first["manifest_path"] != second["manifest_path"]
+
+
+def test_reuse_skips_corrupt_latest_version(tmp_path):
+    first = export(tmp_path)
+    latest = export(tmp_path, content=b"changed recording")
+    Path(latest["files"][0]["path"]).write_bytes(b"tampered recording")
+    assert export(tmp_path) == first
