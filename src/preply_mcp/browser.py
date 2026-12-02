@@ -91,13 +91,12 @@ async def lesson_title(page, scope) -> str:
             return text
     generic = re.compile(r"^(?:lesson insights|lesson recording|recap|summary|lesson summary|transcript|lesson transcript|"
                          r"grammar(?: feedback)?|vocabulary|pronunciation|fluency|accuracy|speaking|feedback)$", re.I)
-    for level in (1, 2):
-        headings = scope.get_by_role("heading", level=level)
-        for index in range(await headings.count()):
-            heading = headings.nth(index)
-            text = (await heading.inner_text()).strip()
-            if await heading.is_visible() and text and not generic.fullmatch(text):
-                return text
+    headings = scope.get_by_role("heading", level=1)
+    for index in range(await headings.count()):
+        heading = headings.nth(index)
+        text = (await heading.inner_text()).strip()
+        if await heading.is_visible() and text and not generic.fullmatch(text):
+            return text
     return "Lesson"
 
 

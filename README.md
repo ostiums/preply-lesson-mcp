@@ -77,7 +77,7 @@ exports/
 
 Titles and IDs are sanitized and bounded for safe folder names. When no title is available, the title is `Lesson`. An existing folder for the lesson ID is reused if Preply changes its title. Every export keeps its own version; captures in the same second gain `(2)`, `(3)`, and later suffixes. Downloaded audio and transcript files retain the downloaded extension. Results and manifests include `lesson_title` and `lesson_id`.
 
-`download_audio` always makes a fresh download. `transcribe_audio` first looks for a saved recording for the same lesson, checking its byte count and SHA-256 before reuse. Existing flat export directories are left in place and their returned paths remain valid. Audio in that legacy layout can be reused when its manifest includes `lesson_title`; older manifests without a title cause a fresh download. No automatic migration or deletion runs.
+`download_audio` always makes a fresh download. `transcribe_audio` first looks for a saved recording for the same lesson, checking its byte count and SHA-256 before reuse. Existing flat export directories are left in place and their returned paths remain valid. Verified legacy recordings are reusable. For an older manifest without a title, the folder name falls back to `Lesson` and the lesson ID. No automatic migration or deletion runs.
 
 The server writes each export to a private temporary directory and makes the complete directory available in one step. Directories have permissions `0700` and finished files have permissions `0600`. Exports stay on disk until you remove them.
 

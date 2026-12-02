@@ -63,6 +63,14 @@ def lesson_id(lesson_url: str) -> str:
     return clean
 
 
+def export_result(manifest_path: Path, manifest: dict) -> dict:
+    url = manifest["lesson_url"]
+    return {"status": "ok", "kind": manifest["kind"], "lesson_url": url,
+            "lesson_title": manifest.get("lesson_title") or "Lesson", "lesson_id": lesson_id(url),
+            "manifest_path": str(manifest_path), "provenance": manifest,
+            "files": [{**entry, "path": str(manifest_path.parent / entry["name"])} for entry in manifest["files"]]}
+
+
 def saved_audio(cache: Path, lesson_url: str) -> dict | None:
     """Reuse a complete, verified recording, including exports in the old flat layout."""
     if not cache.exists():
@@ -76,7 +84,7 @@ def saved_audio(cache: Path, lesson_url: str) -> dict | None:
                 continue
             manifest = json.loads(path.read_text())
             if (not isinstance(manifest, dict) or manifest.get("lesson_url") != lesson_url or manifest.get("kind") != "audio"
-                    or not isinstance(manifest.get("lesson_title"), str) or not manifest["lesson_title"].strip()):
+                    or not isinstance(manifest.get("lesson_title", ""), str)):
                 continue
             captured = datetime.fromisoformat(manifest["captured_at"])
             if captured.tzinfo is None:
@@ -102,10 +110,7 @@ def saved_audio(cache: Path, lesson_url: str) -> dict | None:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             if digest != entry["sha256"]:
                 continue
-            return {"status": "ok", "kind": "audio", "lesson_url": lesson_url,
-                    "lesson_title": manifest["lesson_title"], "lesson_id": lesson_id(lesson_url),
-                    "manifest_path": str(path), "files": [{**entry, "path": str(audio)}],
-                    "provenance": manifest}
+            return export_result(path, manifest)
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return None
@@ -137,11 +142,9 @@ class ArtifactBatch:
             if not path.is_file() or path.is_symlink():
                 raise PreplyError("Unexpected artifact type.")
             path.chmod(0o600)
-            digest = hashlib.sha256()
             with path.open("rb") as stream:
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
-            files.append({"name": path.name, "bytes": path.stat().st_size, "sha256": digest.hexdigest()})
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            files.append({"name": path.name, "bytes": path.stat().st_size, "sha256": digest})
         captured = datetime.now(timezone.utc)
         manifest = {
             "schema_version": 1, "lesson_url": self.lesson_url, "kind": self.kind,
@@ -182,11 +185,7 @@ class ArtifactBatch:
                 os.close(lesson_fd)
         finally:
             os.close(lock_fd)
-        return {"status": "ok", "kind": self.kind, "lesson_url": self.lesson_url,
-                "lesson_title": self.lesson_title, "lesson_id": self.lesson_id,
-                "manifest_path": str(target / "manifest.json"),
-                "files": [{**file, "path": str(target / file["name"])} for file in files],
-                "provenance": manifest}
+        return export_result(target / "manifest.json", manifest)
 
     def close(self) -> None:
         if self.staging.exists():

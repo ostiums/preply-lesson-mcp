@@ -97,7 +97,7 @@ def test_audio_reuse_verifies_hash_and_ignores_pending_and_symlinks(tmp_path):
     assert saved_audio(tmp_path, URL.replace("123", "different")) is None
 
 
-def test_legacy_audio_with_title_is_reusable(tmp_path):
+def test_legacy_audio_is_reusable_with_or_without_title(tmp_path):
     result = export(tmp_path)
     directory = Path(result["manifest_path"]).parent
     legacy = tmp_path / "old-hash-audio-random"
@@ -106,7 +106,7 @@ def test_legacy_audio_with_title_is_reusable(tmp_path):
     manifest = json.loads((legacy / "manifest.json").read_text())
     del manifest["lesson_title"]
     (legacy / "manifest.json").write_text(json.dumps(manifest))
-    assert saved_audio(tmp_path, URL) is None
+    assert saved_audio(tmp_path, URL)["lesson_title"] == "Lesson"
 
 
 async def test_whisper_reuses_verified_audio_and_title(tmp_path, monkeypatch):
