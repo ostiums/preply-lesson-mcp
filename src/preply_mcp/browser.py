@@ -83,6 +83,24 @@ async def lesson_scope(page):
     raise PreplyError("Cannot identify the lesson content area. Open the lesson and report its current UI structure.")
 
 
+async def lesson_title(page, scope) -> str:
+    selector = page.get_by_role("button", name="Select Lesson Insights", exact=True)
+    if await selector.count() == 1 and await selector.is_visible():
+        text = (await selector.inner_text()).strip()
+        if text:
+            return text
+    generic = re.compile(r"^(?:lesson insights|lesson recording|recap|summary|lesson summary|transcript|lesson transcript|"
+                         r"grammar(?: feedback)?|vocabulary|pronunciation|fluency|accuracy|speaking|feedback)$", re.I)
+    for level in (1, 2):
+        headings = scope.get_by_role("heading", level=level)
+        for index in range(await headings.count()):
+            heading = headings.nth(index)
+            text = (await heading.inner_text()).strip()
+            if await heading.is_visible() and text and not generic.fullmatch(text):
+                return text
+    return "Lesson"
+
+
 async def wait_for_lesson_list(page, timeout_ms: int) -> str:
     state_script = r"""() => {
       const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';

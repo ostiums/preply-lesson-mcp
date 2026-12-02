@@ -1,13 +1,17 @@
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import tempfile
-from uuid import uuid4
+import re
+import unicodedata
+from urllib.parse import unquote, urlsplit
 
 from .config import PreplyError
+from .transcribe import FORMATS
 
 
 def private_directory(path: Path) -> None:
@@ -20,7 +24,9 @@ def private_directory(path: Path) -> None:
         missing.append(current)
         current = current.parent
     for directory in reversed(missing):
-        directory.mkdir(mode=0o700)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise PreplyError("Profile and export paths must not contain symlinks.")
     if not path.is_dir():
         raise PreplyError("Profile/export path is not a directory.")
     path.chmod(0o700)
@@ -37,13 +43,85 @@ def prepare_profile(profile_dir: Path) -> None:
     private_directory(profile_dir)
 
 
+EXPORT_LABELS = {"audio": "Audio", "insights": "Lesson Insights",
+                 "transcript": "Preply transcript", "local-transcript": "Whisper transcript"}
+
+
+def safe_component(value: str, max_bytes: int, fallback: str) -> str:
+    value = unicodedata.normalize("NFC", value)
+    value = "".join(" " if unicodedata.category(char).startswith("C") or char in '/\\:<>"|?*[]' else char
+                    for char in value)
+    value = re.sub(r"\s+", " ", value).strip(" .")
+    return value.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore").rstrip(" .") or fallback
+
+
+def lesson_id(lesson_url: str) -> str:
+    raw = unquote(urlsplit(lesson_url).path).rstrip("/").rsplit("/", 1)[-1]
+    clean = safe_component(raw, 64, "lesson")
+    if clean != raw:
+        clean = safe_component(raw, 47, "lesson") + "-" + hashlib.sha256(raw.encode()).hexdigest()[:16]
+    return clean
+
+
+def saved_audio(cache: Path, lesson_url: str) -> dict | None:
+    """Reuse a complete, verified recording, including exports in the old flat layout."""
+    if not cache.exists():
+        return None
+    private_directory(cache)
+    candidates = []
+    for path in (*cache.glob("*/manifest.json"), *cache.glob("*/*/manifest.json")):
+        try:
+            if (any(part.startswith(".") for part in path.relative_to(cache).parts)
+                    or any(parent.is_symlink() for parent in (path, *path.parents))):
+                continue
+            manifest = json.loads(path.read_text())
+            if (not isinstance(manifest, dict) or manifest.get("lesson_url") != lesson_url or manifest.get("kind") != "audio"
+                    or not isinstance(manifest.get("lesson_title"), str) or not manifest["lesson_title"].strip()):
+                continue
+            captured = datetime.fromisoformat(manifest["captured_at"])
+            if captured.tzinfo is None:
+                continue
+            candidates.append((captured, path, manifest))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    for _, path, manifest in sorted(candidates, key=lambda candidate: candidate[0], reverse=True):
+        try:
+            files = manifest["files"]
+            if not isinstance(files, list) or len(files) != 1:
+                continue
+            entry = files[0]
+            name = entry["name"]
+            if not isinstance(name, str) or name in {".", ".."} or Path(name).name != name or "\\" in name:
+                continue
+            audio = path.parent / name
+            if audio.suffix.lower() not in {".zip", *FORMATS} or not audio.is_file() or audio.is_symlink():
+                continue
+            if not 0 < audio.stat().st_size == entry["bytes"]:
+                continue
+            with audio.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if digest != entry["sha256"]:
+                continue
+            return {"status": "ok", "kind": "audio", "lesson_url": lesson_url,
+                    "lesson_title": manifest["lesson_title"], "lesson_id": lesson_id(lesson_url),
+                    "manifest_path": str(path), "files": [{**entry, "path": str(audio)}],
+                    "provenance": manifest}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
 class ArtifactBatch:
-    def __init__(self, cache: Path, lesson_url: str, kind: str):
+    def __init__(self, cache: Path, lesson_url: str, kind: str, lesson_title: str = "Lesson"):
         cache = cache.absolute()
         private_directory(cache)
         self.cache = cache
         self.lesson_url = lesson_url
         self.kind = kind
+        self.lesson_title = lesson_title.strip() or "Lesson"
+        self.lesson_id = lesson_id(lesson_url)
+        if kind not in EXPORT_LABELS:
+            raise PreplyError("Unknown export kind.")
         self.staging = Path(tempfile.mkdtemp(prefix=".pending-", dir=cache))
 
     def __enter__(self) -> "ArtifactBatch":
@@ -64,10 +142,12 @@ class ArtifactBatch:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(block)
             files.append({"name": path.name, "bytes": path.stat().st_size, "sha256": digest.hexdigest()})
+        captured = datetime.now(timezone.utc)
         manifest = {
             "schema_version": 1, "lesson_url": self.lesson_url, "kind": self.kind,
-            "captured_at": datetime.now(timezone.utc).isoformat(), "method": method,
+            "captured_at": captured.isoformat(), "method": method,
             "original_filename": original_filename, "files": files, **(details or {}),
+            "lesson_title": self.lesson_title, "lesson_id": self.lesson_id,
         }
         manifest_path = self.staging / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
@@ -75,10 +155,35 @@ class ArtifactBatch:
         for path in self.staging.iterdir():
             with path.open("rb") as stream:
                 os.fsync(stream.fileno())
-        lesson_key = hashlib.sha256(self.lesson_url.encode()).hexdigest()[:16]
-        target = self.cache / f"{lesson_key}-{self.kind}-{uuid4().hex[:12]}"
-        os.replace(self.staging, target)
+        private_directory(self.cache)
+        lock_fd = os.open(self.cache / ".exports.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            suffix = f" [{self.lesson_id}]"
+            matches = sorted(path for path in self.cache.iterdir() if path.name.endswith(suffix))
+            if len(matches) > 1:
+                raise PreplyError("Several export folders match this lesson ID. Keep one lesson folder before exporting again.")
+            lesson = matches[0] if matches else self.cache / (safe_component(self.lesson_title, 120, "Lesson") + suffix)
+            private_directory(lesson)
+            lesson_fd = os.open(lesson, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                stem = f"{EXPORT_LABELS[self.kind]} - {captured.strftime('%Y-%m-%d %H-%M-%S UTC')}"
+                name, index = stem, 1
+                while True:
+                    try:
+                        os.stat(name, dir_fd=lesson_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        break
+                    index += 1
+                    name = f"{stem} ({index})"
+                os.rename(self.staging, name, dst_dir_fd=lesson_fd)
+                target = lesson / name
+            finally:
+                os.close(lesson_fd)
+        finally:
+            os.close(lock_fd)
         return {"status": "ok", "kind": self.kind, "lesson_url": self.lesson_url,
+                "lesson_title": self.lesson_title, "lesson_id": self.lesson_id,
                 "manifest_path": str(target / "manifest.json"),
                 "files": [{**file, "path": str(target / file["name"])} for file in files],
                 "provenance": manifest}

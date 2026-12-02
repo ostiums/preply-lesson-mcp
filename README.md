@@ -55,6 +55,30 @@ On macOS, the Chrome profile defaults to `~/Library/Application Support/Preply M
 
 Each export returns file paths, sizes, and SHA-256 checksums. Its directory contains a `manifest.json` with the lesson URL, capture time in UTC, export method, and source. The manifest excludes cookies and signed download URLs.
 
+Exports are grouped by lesson, using the title visible in Preply and the lesson ID:
+
+```text
+exports/
+  English conversation [123456]/
+    Audio - 2026-12-02 10-11-12 UTC/
+      recording.zip
+      manifest.json
+    Lesson Insights - 2026-12-02 10-11-12 UTC/
+      insights.txt
+      insights.html
+      manifest.json
+    Preply transcript - 2026-12-02 10-11-12 UTC/
+      transcript.txt
+      manifest.json
+    Whisper transcript - 2026-12-02 10-11-12 UTC/
+      transcript.txt
+      manifest.json
+```
+
+Titles and IDs are sanitized and bounded for safe folder names. When no title is available, the title is `Lesson`. An existing folder for the lesson ID is reused if Preply changes its title. Every export keeps its own version; captures in the same second gain `(2)`, `(3)`, and later suffixes. Downloaded audio and transcript files retain the downloaded extension. Results and manifests include `lesson_title` and `lesson_id`.
+
+`download_audio` always makes a fresh download. `transcribe_audio` first looks for a saved recording for the same lesson, checking its byte count and SHA-256 before reuse. Existing flat export directories are left in place and their returned paths remain valid. Audio in that legacy layout can be reused when its manifest includes `lesson_title`; older manifests without a title cause a fresh download. No automatic migration or deletion runs.
+
 The server writes each export to a private temporary directory and makes the complete directory available in one step. Directories have permissions `0700` and finished files have permissions `0600`. Exports stay on disk until you remove them.
 
 The HTML export contains the same text as the TXT export, with markup escaped.

@@ -9,10 +9,10 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from .browser import (browser_page, expand_sections, lesson_scope, navigate, one_control,
+from .browser import (browser_page, expand_sections, lesson_scope, lesson_title, navigate, one_control,
                       unavailable_content, visible_transcript_panel, wait_for_lesson_list)
 from .config import Config, PreplyError
-from .storage import ArtifactBatch
+from .storage import ArtifactBatch, saved_audio
 from .transcribe import FORMATS
 
 
@@ -89,6 +89,7 @@ class PreplyService:
         async with self._lock, browser_page(self.config) as page:
             await navigate(page, url, self.config)
             scope = await lesson_scope(page)
+            title = await lesson_title(page, scope)
             control = await one_control(scope, re.compile(r"^(download audio|download recording|download lesson recording|скачать запись|скачать аудио)$", re.I))
             if control is None:
                 control = await one_control(scope, re.compile(r"^download$", re.I))
@@ -98,7 +99,7 @@ class PreplyService:
                     control = footer
             if control is None:
                 return self.unavailable("audio", url, "Recording export is not visible. Check lesson recording consent, processing status and availability in Preply.")
-            with ArtifactBatch(self.config.cache_dir, url, "audio") as batch:
+            with ArtifactBatch(self.config.cache_dir, url, "audio", title) as batch:
                 original_name, path = await self._download(page, control, batch, "recording")
                 details = {"source": "preply-ui-download", "media_identification": "filename-extension; media streams not decoded"}
                 if zipfile.is_zipfile(path):
@@ -118,6 +119,7 @@ class PreplyService:
         async with self._lock, browser_page(self.config) as page:
             await navigate(page, url, self.config)
             scope = await lesson_scope(page)
+            title = await lesson_title(page, scope)
             download = await one_control(scope, TRANSCRIPT_DOWNLOAD_NAMES)
             panel = await visible_transcript_panel(scope)
             if download is None and panel is None:
@@ -137,7 +139,7 @@ class PreplyService:
                     return self.unavailable("transcript", url, "Transcript opened but did not load. Retry the export.")
                 download = await one_control(scope, TRANSCRIPT_DOWNLOAD_NAMES)
                 panel = await visible_transcript_panel(scope)
-            with ArtifactBatch(self.config.cache_dir, url, "transcript") as batch:
+            with ArtifactBatch(self.config.cache_dir, url, "transcript", title) as batch:
                 if download:
                     original_name, path = await self._download(page, download, batch, "transcript")
                     if path.stat().st_size == 0:
@@ -158,6 +160,7 @@ class PreplyService:
         async with self._lock, browser_page(self.config) as page:
             await navigate(page, url, self.config)
             scope = await lesson_scope(page)
+            title = await lesson_title(page, scope)
             expanded = await expand_sections(scope)
             for name in ("Read more", "See full recap", "See all grammar feedback",
                          "See all vocabulary", "See all pronunciation feedback"):
@@ -176,7 +179,7 @@ class PreplyService:
                 cards = feedback.locator("xpath=following-sibling::*[1]")
                 if await cards.count() == 1:
                     text += "\n\n" + label.strip() + "\n\n" + (await cards.inner_text()).strip()
-            with ArtifactBatch(self.config.cache_dir, url, "insights") as batch:
+            with ArtifactBatch(self.config.cache_dir, url, "insights", title) as batch:
                 (batch.staging / "insights.txt").write_text(text + "\n")
                 (batch.staging / "insights.html").write_text('<meta charset="utf-8"><pre>' + escape(text) + "</pre>")
                 return batch.commit("visible-lesson-content", details={"source": "preply-lesson-ui", "expanded_controls": expanded,
@@ -188,10 +191,13 @@ class PreplyService:
         if not model_value or not Path(model_value).expanduser().is_file():
             raise PreplyError("Set PREPLY_WHISPER_MODEL to a local whisper.cpp model file before using transcribe_audio.")
         from .transcribe import transcribe
-        audio = await self.download_audio(lesson_url)
+        url = self.config.lesson_url(lesson_url)
+        audio = await asyncio.to_thread(saved_audio, self.config.cache_dir, url)
+        if audio is None:
+            audio = await self.download_audio(url)
         if audio["status"] != "ok":
             return audio
-        with ArtifactBatch(self.config.cache_dir, audio["lesson_url"], "local-transcript") as batch:
+        with ArtifactBatch(self.config.cache_dir, audio["lesson_url"], "local-transcript", audio["lesson_title"]) as batch:
             source = Path(audio["files"][0]["path"])
             text = await asyncio.to_thread(transcribe, source, Path(model_value).expanduser())
             if not text.strip():

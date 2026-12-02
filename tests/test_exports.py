@@ -58,6 +58,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             elif slug == "heading-transcript":
                 transcript = '<section role="tabpanel" aria-label="Transcript"><h2>Transcript</h2></section>'
             html = f'''<nav>PRIVATE ACCOUNT NAVIGATION</nav><main>
+            <button aria-label="Select Lesson Insights">Sample English lesson</button>
             <h1>Lesson insights</h1><h2>Vocabulary</h2><p>Serendipity</p>
             <button aria-expanded="false" aria-controls="extra" onclick="this.setAttribute('aria-expanded','true'); document.querySelector('#extra').hidden=false">Grammar feedback</button>
             <p id="extra" hidden>Use the present perfect for this sentence.</p>
@@ -151,11 +152,16 @@ async def test_stdio_exports_against_real_browser(tmp_path):
                 lesson = lessons["lessons"][0]["lesson_url"]
                 audio = await call(session, "download_audio", {"lesson_url": lesson})
                 manifest = assert_artifacts(audio)
+                assert audio["lesson_title"] == "Sample English lesson"
+                assert Path(audio["manifest_path"]).parent.parent.name == "Sample English lesson [first]"
+                assert Path(audio["manifest_path"]).parent.name.startswith("Audio - ")
                 assert manifest["audio_members"] == ["part_0.webm", "part_1.webm"]
                 with zipfile.ZipFile(audio["files"][0]["path"]) as archive:
                     assert archive.read("part_0.webm") == b"fixture-original-audio"
                 transcript = await call(session, "download_transcript", {"lesson_url": lesson})
                 assert_artifacts(transcript)
+                assert Path(transcript["manifest_path"]).parent.parent == Path(audio["manifest_path"]).parent.parent
+                assert Path(transcript["manifest_path"]).parent.name.startswith("Preply transcript - ")
                 assert transcript["provenance"]["source"] == "preply-original-transcript"
                 text = Path(transcript["files"][0]["path"]).read_text()
                 assert "Teacher: How are you?" in text
@@ -172,6 +178,8 @@ async def test_stdio_exports_against_real_browser(tmp_path):
                 assert blank["status"] == "unavailable"
                 insights = await call(session, "download_insights", {"lesson_url": lesson})
                 assert_artifacts(insights)
+                assert insights["lesson_title"] == "Sample English lesson"
+                assert Path(insights["manifest_path"]).parent.name.startswith("Lesson Insights - ")
                 content = Path(next(file["path"] for file in insights["files"] if file["name"].endswith(".txt"))).read_text()
                 assert "Use the present perfect" in content
                 assert "PRIVATE ACCOUNT NAVIGATION" not in content
