@@ -33,7 +33,7 @@ def create_server(config: Config | None = None) -> FastMCP:
 
     @server.tool(annotations=export_annotations)
     async def download_insights(lesson_url: str) -> dict:
-        """Save the visible lesson content as text and HTML after expanding lesson sections."""
+        """Save a readable text report with expanded lesson feedback, vocabulary and homework."""
         return await service.download_insights(lesson_url)
 
     @server.tool(annotations=export_annotations)

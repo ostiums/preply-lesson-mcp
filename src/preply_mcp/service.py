@@ -1,5 +1,4 @@
 import asyncio
-from html import escape
 from pathlib import Path
 import re
 from urllib.parse import urljoin
@@ -12,6 +11,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from .browser import (browser_page, expand_sections, lesson_metadata, lesson_scope, navigate, one_control,
                       unavailable_content, visible_transcript_panel, wait_for_lesson_list)
 from .config import Config, PreplyError
+from .insights import format_insights
 from .storage import ArtifactBatch, saved_audio
 from .transcribe import FORMATS
 
@@ -172,18 +172,21 @@ class PreplyService:
             if await unavailable_content(scope):
                 return self.unavailable("insights", url, "The lesson content area contains no insights or reports processing/unavailability. Retry when Preply finishes processing.")
             feedback = scope.get_by_role("listbox", name="Grammar feedback")
+            alternate_grammar = None
+            selected = feedback.get_by_role("option", selected=True)
             alternative = feedback.get_by_role("option", selected=False)
             if await alternative.count() == 1 and await alternative.is_visible():
+                active = await selected.inner_text() if await selected.count() == 1 else ""
                 label = await alternative.inner_text()
                 await alternative.click()
                 cards = feedback.locator("xpath=following-sibling::*[1]")
                 if await cards.count() == 1:
-                    text += "\n\n" + label.strip() + "\n\n" + (await cards.inner_text()).strip()
+                    alternate_grammar = (active, label, await cards.inner_text())
             with ArtifactBatch(self.config.cache_dir, url, "insights", title, date) as batch:
-                (batch.staging / "insights.txt").write_text(text + "\n")
-                (batch.staging / "insights.html").write_text('<meta charset="utf-8"><pre>' + escape(text) + "</pre>")
-                return batch.commit("visible-lesson-content", details={"source": "preply-lesson-ui", "expanded_controls": expanded,
-                                    "note": "Snapshot of the lesson content area after expansion. May include lesson controls; not a generated summary or transcript."})
+                report = format_insights(text, title, date, alternate_grammar=alternate_grammar)
+                (batch.staging / "insights.txt").write_text(report, encoding="utf-8")
+                return batch.commit("visible-lesson-content", details={"source": "preply-lesson-ui",
+                                    "expanded_controls": expanded, "format": "structured-text-v1"})
 
     async def transcribe_audio(self, lesson_url: str) -> dict:
         import os

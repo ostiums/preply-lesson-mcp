@@ -33,7 +33,7 @@ Register the server in each client you want to use. Installing the package leave
 | `list_lessons(limit=20, max_pages=5)` | Lists `lesson-insights` links and the visible text of lesson cards on the English learner Progress page. The limits are 100 lessons and 20 pages. A result of `complete=false` means the server could not confirm that it reached the end of the list. |
 | `download_audio(lesson_url)` | Saves the original recording or ZIP from the lesson’s **Download** control. If Preply provides a ZIP, the export preserves the archive with its separate `part_*.webm` files. |
 | `download_transcript(lesson_url)` | Saves Preply’s transcript download or the text shown in its transcript panel. If the server cannot find the transcript, it returns `unavailable` with a reason. |
-| `download_insights(lesson_url)` | Expands the lesson sections and saves the visible text of the main lesson area as `.txt` and `.html`. The export includes interface labels visible in that area. |
+| `download_insights(lesson_url)` | Saves a single `insights.txt` report organized by lesson section. Corrections, vocabulary and homework retain the wording shown on Preply. |
 | `transcribe_audio(lesson_url)` | Transcribes the downloaded recording locally and marks the result `source=local-whisper`. Requires ffmpeg, ffprobe, whisper-cli, and a local model specified by `PREPLY_WHISPER_MODEL`. |
 
 Use the `lesson_url` returned by `list_lessons`. The server accepts lesson URLs on `https://preply.com` without a URL fragment and drops the `source` query parameter. It recognizes English interface labels and some Russian labels. If Preply changes its layout, the server reports when it cannot identify the lesson area or export control.
@@ -65,7 +65,6 @@ exports/
       manifest.json
     Lesson Insights - 2026-12-02 10-11-12 UTC/
       insights.txt
-      insights.html
       manifest.json
     Preply transcript - 2026-12-02 10-11-12 UTC/
       transcript.txt
@@ -77,13 +76,13 @@ exports/
 
 The date prefix comes from the visible lesson metadata, never the export day. English month/day headers without a year resolve to the most recent past occurrence relative to the browser’s local day, including the previous year around New Year. This assumes a yearless header refers to the latest occurrence of that month/day; an explicit year is preserved. Missing, invalid, future or ambiguous metadata leaves the prefix absent. `lesson_date` is an ISO date or `null` in results and new manifests; older manifests may lack it.
 
-Titles and IDs are sanitized and bounded for safe folder names. When no title is available, the title is `Lesson`. An existing folder for the lesson ID is reused if Preply changes its title. Every export keeps its own version; captures in the same second gain `(2)`, `(3)`, and later suffixes. Downloaded audio and transcript files retain the downloaded extension. Results and manifests include `lesson_title`, `lesson_id` and `lesson_date`.
+Titles and IDs are sanitized and bounded for safe folder names. When no title is available, the title is `Lesson`. An existing folder for the lesson ID is reused if Preply changes its title. Repeating an export returns the existing files when the latest version has the same content and source. Changed material gets a new version. Versions captured in the same second gain `(2)`, `(3)`, and later suffixes. Downloaded audio and transcript files retain the downloaded extension. Results and manifests include `lesson_title`, `lesson_id` and `lesson_date`.
 
 `download_audio` always makes a fresh download. `transcribe_audio` first looks for a saved recording for the same lesson, checking its byte count and SHA-256 before reuse. Existing flat export directories are left in place and their returned paths remain valid. Verified legacy recordings are reusable. For an older manifest without a title, the folder name falls back to `Lesson` and the lesson ID. No automatic migration or deletion runs.
 
 The server writes each export to a private temporary directory and makes the complete directory available in one step. Directories have permissions `0700` and finished files have permissions `0600`. Exports stay on disk until you remove them.
 
-The HTML export contains the same text as the TXT export, with markup escaped.
+Earlier Insights exports may include an HTML copy of the text. New exports write one report plus its manifest.
 
 ## Testing
 

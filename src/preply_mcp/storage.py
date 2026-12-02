@@ -83,6 +83,17 @@ def export_result(manifest_path: Path, manifest: dict) -> dict:
             "files": [{**entry, "path": str(manifest_path.parent / entry["name"])} for entry in manifest["files"]]}
 
 
+def verified_entry(directory: Path, entry: dict) -> bool:
+    name = entry["name"]
+    if not isinstance(name, str) or name in {"", ".", ".."} or Path(name).name != name or "\\" in name:
+        return False
+    path = directory / name
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != entry["bytes"]:
+        return False
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == entry["sha256"]
+
+
 def saved_audio(cache: Path, lesson_url: str) -> dict | None:
     """Reuse a complete, verified recording, including exports in the old flat layout."""
     if not cache.exists():
@@ -110,17 +121,9 @@ def saved_audio(cache: Path, lesson_url: str) -> dict | None:
             if not isinstance(files, list) or len(files) != 1:
                 continue
             entry = files[0]
-            name = entry["name"]
-            if not isinstance(name, str) or name in {".", ".."} or Path(name).name != name or "\\" in name:
+            if not verified_entry(path.parent, entry) or entry["bytes"] <= 0:
                 continue
-            audio = path.parent / name
-            if audio.suffix.lower() not in {".zip", *FORMATS} or not audio.is_file() or audio.is_symlink():
-                continue
-            if not 0 < audio.stat().st_size == entry["bytes"]:
-                continue
-            with audio.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if digest != entry["sha256"]:
+            if Path(entry["name"]).suffix.lower() not in {".zip", *FORMATS}:
                 continue
             return export_result(path, manifest)
         except (OSError, ValueError, KeyError, TypeError):
@@ -190,15 +193,7 @@ def matching_export(lesson: Path, manifest: dict, staging: Path) -> dict | None:
             old_files = {}
             for old in entries:
                 name = old["name"]
-                if (not isinstance(name, str) or name in {".", ".."} or Path(name).name != name
-                        or "\\" in name or name in old_files):
-                    break
-                saved = path.parent / name
-                if saved.is_symlink() or not saved.is_file() or saved.stat().st_size != old["bytes"]:
-                    break
-                with saved.open("rb") as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                if digest != old["sha256"]:
+                if not verified_entry(path.parent, old) or name in old_files:
                     break
                 old_files[name] = old
             else:

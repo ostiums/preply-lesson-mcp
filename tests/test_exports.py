@@ -179,6 +179,9 @@ async def test_stdio_exports_against_real_browser(tmp_path):
                 assert blank["status"] == "unavailable"
                 insights = await call(session, "download_insights", {"lesson_url": lesson})
                 assert_artifacts(insights)
+                assert [entry["name"] for entry in insights["files"]] == ["insights.txt"]
+                repeated = await call(session, "download_insights", {"lesson_url": lesson})
+                assert repeated["manifest_path"] == insights["manifest_path"]
                 assert insights["lesson_title"] == "Sample English lesson"
                 assert Path(insights["manifest_path"]).parent.name.startswith("Lesson Insights - ")
                 content = Path(next(file["path"] for file in insights["files"] if file["name"].endswith(".txt"))).read_text()
