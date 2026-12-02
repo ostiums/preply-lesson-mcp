@@ -9,7 +9,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from .browser import (browser_page, expand_sections, lesson_date, lesson_scope, lesson_title, navigate, one_control,
+from .browser import (browser_page, expand_sections, lesson_metadata, lesson_scope, navigate, one_control,
                       unavailable_content, visible_transcript_panel, wait_for_lesson_list)
 from .config import Config, PreplyError
 from .storage import ArtifactBatch, saved_audio
@@ -89,8 +89,7 @@ class PreplyService:
         async with self._lock, browser_page(self.config) as page:
             await navigate(page, url, self.config)
             scope = await lesson_scope(page)
-            title = await lesson_title(page, scope)
-            date = await lesson_date(scope)
+            title, date = await lesson_metadata(page, scope)
             control = await one_control(scope, re.compile(r"^(download audio|download recording|download lesson recording|скачать запись|скачать аудио)$", re.I))
             if control is None:
                 control = await one_control(scope, re.compile(r"^download$", re.I))
@@ -120,8 +119,7 @@ class PreplyService:
         async with self._lock, browser_page(self.config) as page:
             await navigate(page, url, self.config)
             scope = await lesson_scope(page)
-            title = await lesson_title(page, scope)
-            date = await lesson_date(scope)
+            title, date = await lesson_metadata(page, scope)
             download = await one_control(scope, TRANSCRIPT_DOWNLOAD_NAMES)
             panel = await visible_transcript_panel(scope)
             if download is None and panel is None:
@@ -162,8 +160,7 @@ class PreplyService:
         async with self._lock, browser_page(self.config) as page:
             await navigate(page, url, self.config)
             scope = await lesson_scope(page)
-            title = await lesson_title(page, scope)
-            date = await lesson_date(scope)
+            title, date = await lesson_metadata(page, scope)
             expanded = await expand_sections(scope)
             for name in ("Read more", "See full recap", "See all grammar feedback",
                          "See all vocabulary", "See all pronunciation feedback"):

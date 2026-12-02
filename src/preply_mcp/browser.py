@@ -101,31 +101,44 @@ async def lesson_title(page, scope) -> str:
     return "Lesson"
 
 
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+CLOCK_TIME = r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9]"
+LESSON_SCHEDULE = re.compile(
+    rf"(?P<month>{'|'.join(MONTHS)}) (?P<day>[0-9]{{1,2}}),? "
+    rf"(?:(?P<year>[0-9]{{4}}),? )?{CLOCK_TIME} [–-] {CLOCK_TIME}"
+)
+
+
 async def lesson_date(scope) -> str | None:
     metadata = await scope.evaluate("""root => {
       const d = new Date();
-      return {today: [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-'),
+      return {today: [d.getFullYear(), d.getMonth() + 1, d.getDate()],
         lines: [...root.querySelectorAll('p[data-preply-ds-component="Text"]')]
+          .filter(el => el.parentElement?.previousElementSibling?.textContent.trim() === '·')
           .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
           .map(el => el.innerText)};
     }""")
-    today = date.fromisoformat(metadata["today"])
+    today = date(*metadata["today"])
     dates = set()
     for text in metadata["lines"]:
-        match = re.fullmatch(r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}),? (?:([0-9]{4}),? )?([0-9]{1,2}):([0-9]{2}) [–-] ([0-9]{1,2}):([0-9]{2})", " ".join(text.split()))
-        if not match or any(int(match[group]) > maximum for group, maximum in [(4, 23), (5, 59), (6, 23), (7, 59)]):
+        match = LESSON_SCHEDULE.fullmatch(" ".join(text.split()))
+        if not match:
             continue
-        month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split().index(match[1]) + 1
-        years = [int(match[3])] if match[3] else range(today.year, today.year - 5, -1)
+        month = MONTHS.index(match["month"]) + 1
+        years = [int(match["year"])] if match["year"] else range(today.year, today.year - 5, -1)
         for year in years:
             try:
-                candidate = date(year, month, int(match[2]))
+                candidate = date(year, month, int(match["day"]))
             except ValueError:
                 continue
             if candidate <= today:
                 dates.add(candidate.isoformat())
                 break
     return dates.pop() if len(dates) == 1 else None
+
+
+async def lesson_metadata(page, scope) -> tuple[str, str | None]:
+    return await lesson_title(page, scope), await lesson_date(scope)
 
 
 async def wait_for_lesson_list(page, timeout_ms: int) -> str:

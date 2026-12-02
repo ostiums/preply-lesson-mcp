@@ -64,7 +64,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             <p id="extra" hidden>Use the present perfect for this sentence.</p>
             <a href="/file/recording.zip" download>Download</a>{transcript}</main>'''
             if slug == "first":
-                html = html.replace("<main>", '<section><p data-preply-ds-component="Text"><span>Dec 1, 2025</span>, <span>18:00 – 18:50</span></p><div role="tablist"><button role="tab">Recap</button></div>').replace("</main>", "</section>")
+                html = html.replace("<main>", '<section><div><p>English, Tutor</p><p>·</p><div><p data-preply-ds-component="Text"><span>Dec 1, 2025</span>, <span>18:00 – 18:50</span></p></div></div><div role="tablist"><button role="tab">Recap</button></div>').replace("</main>", "</section>")
                 audio_link = """<a onclick="document.getElementById('audio-file').click()">download</a>
                 <a hidden id="audio-file" href="/file/recording.zip" download></a>"""
                 html = html.replace('<a href="/file/recording.zip" download>Download</a>', audio_link)
@@ -272,5 +272,5 @@ async def test_lesson_date_uses_visible_metadata_and_browser_day(tmp_path):
             ('Dec 1, 18:00 – 18:50</p><p data-preply-ds-component="Text">Nov 25, 18:00 – 18:50', None),
             ('<span hidden>Dec 1, 18:00 – 18:50</span>', None),
         ]:
-            await page.set_content('<main><p data-preply-ds-component="Text">' + markup + '</p><p>Dec 2, 18:00 – 18:50</p></main>')
+            await page.set_content('<main><div><p>English, Tutor</p><p>·</p><div><p data-preply-ds-component="Text">' + markup + '</p></div></div><section><p data-preply-ds-component="Text">Dec 2, 18:00 – 18:50</p></section></main>')
             assert await lesson_date(page.locator("main")) == expected
