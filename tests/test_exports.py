@@ -179,12 +179,12 @@ async def test_stdio_exports_against_real_browser(tmp_path):
                 assert blank["status"] == "unavailable"
                 insights = await call(session, "download_insights", {"lesson_url": lesson})
                 assert_artifacts(insights)
-                assert [entry["name"] for entry in insights["files"]] == ["insights.txt"]
+                assert [entry["name"] for entry in insights["files"]] == ["insights.md"]
                 repeated = await call(session, "download_insights", {"lesson_url": lesson})
                 assert repeated["manifest_path"] == insights["manifest_path"]
                 assert insights["lesson_title"] == "Sample English lesson"
                 assert Path(insights["manifest_path"]).parent.name.startswith("Lesson Insights - ")
-                content = Path(next(file["path"] for file in insights["files"] if file["name"].endswith(".txt"))).read_text()
+                content = Path(insights["files"][0]["path"]).read_text()
                 assert "Use the present perfect" in content
                 assert "PRIVATE ACCOUNT NAVIGATION" not in content
                 for kind, slug in [("transcript", "processing-transcript"), ("transcript", "heading-transcript"),
@@ -193,7 +193,7 @@ async def test_stdio_exports_against_real_browser(tmp_path):
                     assert unavailable["status"] == "unavailable", unavailable
                     assert unavailable["files"] == []
                 safe = await call(session, "download_insights", {"lesson_url": origin + "/edu/lesson-insights/unsafe-disclosures"})
-                safe_text = Path(next(file["path"] for file in safe["files"] if file["name"].endswith(".txt"))).read_text()
+                safe_text = Path(safe["files"][0]["path"]).read_text()
                 assert safe["provenance"]["expanded_controls"] == 0
                 assert "Unchanged value." in safe_text
                 assert "UNSAFE ACTION CLICKED" not in safe_text

@@ -174,7 +174,7 @@ def test_material_provenance_preserves_versions(tmp_path, field):
 def test_reuse_checks_every_artifact(tmp_path):
     def insights(text):
         with ArtifactBatch(tmp_path, URL, "insights") as batch:
-            (batch.staging / "insights.txt").write_text("same text")
+            (batch.staging / "insights.md").write_text("same text")
             (batch.staging / "insights.html").write_text(text)
             return batch.commit("fixture")
     first = insights("original html")

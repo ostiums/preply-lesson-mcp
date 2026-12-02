@@ -33,7 +33,7 @@ Register the server in each client you want to use. Installing the package leave
 | `list_lessons(limit=20, max_pages=5)` | Lists `lesson-insights` links and the visible text of lesson cards on the English learner Progress page. The limits are 100 lessons and 20 pages. A result of `complete=false` means the server could not confirm that it reached the end of the list. |
 | `download_audio(lesson_url)` | Saves the original recording or ZIP from the lesson’s **Download** control. If Preply provides a ZIP, the export preserves the archive with its separate `part_*.webm` files. |
 | `download_transcript(lesson_url)` | Saves Preply’s transcript download or the text shown in its transcript panel. If the server cannot find the transcript, it returns `unavailable` with a reason. |
-| `download_insights(lesson_url)` | Saves a single `insights.txt` report organized by lesson section. Corrections, vocabulary and homework retain the wording shown on Preply. |
+| `download_insights(lesson_url)` | Saves a single Markdown report (`insights.md`) organized by lesson section. Corrections, vocabulary and homework retain the wording shown on Preply. |
 | `transcribe_audio(lesson_url)` | Transcribes the downloaded recording locally and marks the result `source=local-whisper`. Requires ffmpeg, ffprobe, whisper-cli, and a local model specified by `PREPLY_WHISPER_MODEL`. |
 
 Use the `lesson_url` returned by `list_lessons`. The server accepts lesson URLs on `https://preply.com` without a URL fragment and drops the `source` query parameter. It recognizes English interface labels and some Russian labels. If Preply changes its layout, the server reports when it cannot identify the lesson area or export control.
@@ -64,7 +64,7 @@ exports/
       recording.zip
       manifest.json
     Lesson Insights - 2026-12-02 10-11-12 UTC/
-      insights.txt
+      insights.md
       manifest.json
     Preply transcript - 2026-12-02 10-11-12 UTC/
       transcript.txt

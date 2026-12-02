@@ -184,7 +184,7 @@ class PreplyService:
                     alternate_grammar = (active, label, await cards.inner_text())
             with ArtifactBatch(self.config.cache_dir, url, "insights", title, date) as batch:
                 report = format_insights(text, title, date, alternate_grammar=alternate_grammar)
-                (batch.staging / "insights.txt").write_text(report, encoding="utf-8")
+                (batch.staging / "insights.md").write_text(report, encoding="utf-8")
                 return batch.commit("visible-lesson-content", details={"source": "preply-lesson-ui",
                                     "expanded_controls": expanded, "format": "structured-text-v1"})
 
